@@ -13,11 +13,11 @@
 | Model | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | Brier |
 |---|---|---|---|---|---|---|---|
 | Baseline (always "stay") | 0.611 | 0.000 | 0.000 | 0.000 | 0.500 | 0.389 | 0.389 |
-| Logistic regression | 0.688 | 0.584 | 0.690 | 0.632 | 0.769 | 0.684 | 0.196 |
-| Random forest | 0.685 | 0.585 | 0.655 | 0.618 | 0.753 | 0.667 | 0.198 |
-| Gradient boosting | 0.718 | 0.661 | 0.565 | 0.609 | 0.770 | 0.681 | 0.187 |
+| Logistic regression | 0.687 | 0.583 | 0.688 | 0.631 | 0.773 | 0.690 | 0.195 |
+| Random forest | 0.689 | 0.588 | 0.666 | 0.625 | 0.753 | 0.664 | 0.198 |
+| Gradient boosting | 0.714 | 0.653 | 0.569 | 0.608 | 0.769 | 0.680 | 0.188 |
 
-Five-fold cross-validated ROC-AUC on the full dataset: 0.787 / 0.771 / 0.778.
+Five-fold cross-validated ROC-AUC on the full dataset: 0.790 / 0.771 / 0.781.
 
 ## Intended use
 
@@ -32,7 +32,8 @@ Ranking customers for a retention campaign, and teaching an end-to-end ML workfl
 
 - The data is synthetic. Real churn has seasonality, competitor effects, price
   changes and data-quality problems this generator does not reproduce.
-- The label carries deliberate noise, so roughly 0.80 ROC-AUC is the ceiling.
+- The label carries deliberate noise. The formula behind the data scores 0.792 ROC-AUC on
+  all customers and 0.776 on the test customers, and no model can do better.
 - The model is correlational. "Two-year contract" lowers predicted churn; moving
   someone onto one does not automatically lower their real churn.
 - No fairness audit has been run. `senior_citizen` is a feature, and using an age
@@ -47,5 +48,5 @@ customer.
 ## Retraining
 
 `churn train` retrains from scratch and rewrites `models/churn-model.joblib`. The
-model is not committed: it is a few seconds to rebuild and joblib files are tied
-to the scikit-learn version that wrote them.
+committed model takes a few seconds to rebuild. joblib files are tied to the
+scikit-learn version that wrote them, so run it if yours refuses to load.

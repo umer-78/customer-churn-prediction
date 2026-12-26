@@ -11,12 +11,48 @@ accuracy — which is what makes it useful for comparing models honestly.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 CONTRACTS = ["Month-to-month", "One year", "Two year"]
 INTERNET = ["DSL", "Fibre optic", "None"]
 PAYMENT = ["Bank transfer", "Credit card", "Electronic cheque", "Post"]
+
+
+
+def read_customers(path: str | Path) -> pd.DataFrame:
+    """Read a customer export. Only an empty cell counts as missing.
+
+    pandas reads the word "None" as a missing value by default. Here it means "no
+    internet service", so the default would hand those customers the most common
+    service, fibre optic, which is the one with the highest churn.
+    """
+    return pd.read_csv(path, keep_default_na=False, na_values=[""])
+
+
+def log_odds(df: pd.DataFrame) -> pd.Series:
+    """What the columns say about leaving, before the part nobody can know is added.
+
+    No model can rank customers better than this does, so it marks the ceiling on this data.
+    """
+    contract = df.contract.map({"Month-to-month": 1.25, "One year": 0.15, "Two year": -0.65})
+    internet = df.internet_service.map({"Fibre optic": 0.55, "None": -0.35, "DSL": 0.0})
+    return (
+        -1.15
+        - 0.045 * df.tenure_months
+        + 0.016 * (df.monthly_charges - 60)
+        + 0.42 * df.support_calls_6m
+        + 0.30 * df.late_payments_12m
+        + contract
+        + internet
+        + 0.45 * (df.payment_method == "Electronic cheque")
+        + 0.25 * df.senior_citizen
+        - 0.30 * df.has_dependents
+        - 0.10 * df.extra_services
+        + 0.20 * df.paperless_billing
+    )
 
 
 def make_dataset(n: int = 7000, seed: int = 42, missing_rate: float = 0.02) -> pd.DataFrame:
@@ -38,24 +74,6 @@ def make_dataset(n: int = 7000, seed: int = 42, missing_rate: float = 0.02) -> p
     extra_services = rng.integers(0, 6, n)
     total = (monthly * np.maximum(tenure, 1) * rng.normal(1.0, 0.03, n)).round(2)
 
-    # log-odds of churn
-    z = (
-        -1.15
-        - 0.045 * tenure
-        + 0.016 * (monthly - 60)
-        + 0.42 * support_calls
-        + 0.30 * late_payments
-        + np.where(contract == "Month-to-month", 1.25, np.where(contract == "One year", 0.15, -0.65))
-        + np.where(internet == "Fibre optic", 0.55, np.where(internet == "None", -0.35, 0.0))
-        + np.where(payment == "Electronic cheque", 0.45, 0.0)
-        + 0.25 * senior
-        - 0.30 * dependents
-        - 0.10 * extra_services
-        + 0.20 * paperless
-        + rng.normal(0, 0.55, n)  # unexplained variation: nobody can predict this part
-    )
-    churn = (rng.random(n) < 1 / (1 + np.exp(-z))).astype(int)
-
     df = pd.DataFrame({
         "customer_id": [f"C{i:06d}" for i in range(1, n + 1)],
         "tenure_months": tenure,
@@ -70,8 +88,10 @@ def make_dataset(n: int = 7000, seed: int = 42, missing_rate: float = 0.02) -> p
         "paperless_billing": paperless,
         "senior_citizen": senior,
         "has_dependents": dependents,
-        "churned": churn,
     })
+    unexplained = rng.normal(0, 0.55, n)  # nobody can predict this part
+    chance = 1 / (1 + np.exp(-(log_odds(df) + unexplained)))
+    df["churned"] = (rng.random(n) < chance).astype(int)
 
     # A real export always has some holes; the pipeline has to cope with them.
     if missing_rate:
@@ -80,12 +100,3 @@ def make_dataset(n: int = 7000, seed: int = 42, missing_rate: float = 0.02) -> p
             df.loc[idx, col] = np.nan
     return df
 
-
-if __name__ == "__main__":
-    import pathlib
-
-    out = pathlib.Path(__file__).resolve().parents[2] / "data" / "customers.csv"
-    out.parent.mkdir(exist_ok=True)
-    df = make_dataset()
-    df.to_csv(out, index=False)
-    print(f"wrote {len(df):,} rows to {out} ({df.churned.mean():.1%} churn)")

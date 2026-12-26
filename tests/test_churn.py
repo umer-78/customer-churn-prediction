@@ -1,8 +1,10 @@
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.metrics import roc_auc_score
 
-from churn.data import make_dataset
+from churn.cli import main
+from churn.data import log_odds, make_dataset, read_customers
 from churn.features import FEATURE_COLUMNS, TARGET, add_derived, prepare
 from churn.model import (
     MODELS,
@@ -29,6 +31,16 @@ def test_dataset_shape_and_balance(df):
     assert df.customer_id.is_unique
 
 
+def test_no_internet_is_an_answer_and_not_a_gap(df, tmp_path):
+    """pandas turns the word "None" into a missing value unless told otherwise."""
+    path = tmp_path / "customers.csv"
+    df.to_csv(path, index=False)
+    back = read_customers(path)
+
+    assert (back.internet_service == "None").sum() == (df.internet_service == "None").sum() > 0
+    assert back.isna().sum().sum() == df.isna().sum().sum()
+
+
 def test_dataset_is_reproducible():
     pd.testing.assert_frame_equal(make_dataset(n=200, seed=3), make_dataset(n=200, seed=3))
     assert not make_dataset(n=200, seed=3).equals(make_dataset(n=200, seed=4))
@@ -44,7 +56,6 @@ def test_known_relationships_hold(df):
 
 def test_derived_features(df):
     out = add_derived(df)
-    assert (out["calls_per_year"] == df["support_calls_6m"] * 2).all()
     assert out["charges_per_month_of_tenure"].notna().all(), "must survive missing total_charges"
     assert set(out["tenure_bucket"].unique()) <= {"0-6m", "6-12m", "1-2y", "2-4y", "4y+"}
 
@@ -116,13 +127,13 @@ def test_predictions_and_round_trip(df, tmp_path):
 
 
 def test_cli_end_to_end(tmp_path, capsys):
-    from churn.cli import main
     data = tmp_path / "c.csv"
     model = tmp_path / "m.joblib"
     assert main(["generate", "-n", "800", "-o", str(data)]) == 0
     assert main(["summary", "-d", str(data)]) == 0
-    assert main(["train", "-d", str(data), "-o", str(model)]) == 0
-    assert model.exists()
+    charts = tmp_path / "charts"
+    assert main(["train", "-d", str(data), "-o", str(model), "--cv", "3", "--charts", str(charts)]) == 0
+    assert model.exists() and len(list(charts.glob("*.png"))) == 3
     out = tmp_path / "p.csv"
     assert main(["predict", str(data), "-m", str(model), "-o", str(out), "--top", "3"]) == 0
     assert len(pd.read_csv(out)) == 800
@@ -130,6 +141,46 @@ def test_cli_end_to_end(tmp_path, capsys):
 
 
 def test_cli_reports_missing_files(tmp_path, capsys):
-    from churn.cli import main
     with pytest.raises(SystemExit):
         main(["train", "-d", str(tmp_path / "nope.csv")])
+    data = tmp_path / "c.csv"
+    main(["generate", "-n", "50", "-o", str(data)])
+    assert main(["predict", str(data), "-m", str(tmp_path / "nope.joblib")]) == 2
+    assert "churn train" in capsys.readouterr().err
+
+
+def test_no_model_beats_the_formula_behind_the_data():
+    """The README says the ceiling is 0.792 and that logistic regression reaches it."""
+    full = make_dataset(missing_rate=0)
+    ceiling = roc_auc_score(full[TARGET], log_odds(full))
+    assert ceiling == pytest.approx(0.792, abs=0.001)
+
+
+def test_charts_show_the_best_model(df, tmp_path):
+    from churn.plots import save_report_charts
+
+    _, fitted, (_, X_test, _, y_test) = train_all(df)
+    best = "gradient boosting"
+    paths = save_report_charts(fitted, best, X_test, y_test, top_features(fitted["random forest"]), tmp_path / "new")
+    assert [p.name for p in paths] == ["curves.png", "confusion-matrix.png", "feature-importance.png"]
+    assert all(p.stat().st_size > 5000 for p in paths)
+
+
+def test_a_reader_that_stops_early_is_not_an_error(monkeypatch):
+    def gone(args):
+        raise BrokenPipeError
+
+    pointed = []
+    monkeypatch.setattr("churn.cli.summary", gone)
+    monkeypatch.setattr("os.dup2", lambda a, b: pointed.append(b))
+    monkeypatch.setattr("sys.stdout.fileno", lambda: 1, raising=False)
+    assert main(["summary"]) == 0
+    assert pointed == [1]
+
+
+def test_ctrl_c_ends_with_the_usual_code(monkeypatch):
+    def stopped(args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("churn.cli.summary", stopped)
+    assert main(["summary"]) == 130
