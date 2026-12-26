@@ -11,7 +11,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 TARGET = "churned"
 NUMERIC = [
     "tenure_months", "monthly_charges", "total_charges", "support_calls_6m",
-    "late_payments_12m", "extra_services", "charges_per_month_of_tenure", "calls_per_year",
+    "late_payments_12m", "extra_services", "charges_per_month_of_tenure",
 ]
 CATEGORICAL = ["contract", "internet_service", "payment_method", "tenure_bucket"]
 BOOLEAN = ["paperless_billing", "senior_citizen", "has_dependents"]
@@ -19,11 +19,10 @@ FEATURE_COLUMNS = NUMERIC + CATEGORICAL + BOOLEAN
 
 
 def add_derived(df: pd.DataFrame) -> pd.DataFrame:
-    """Two ratios and a tenure bucket. Ratios beat raw totals for tree models."""
+    """Spend per month as a customer, and how long they've been one in five steps."""
     out = df.copy()
     tenure = out["tenure_months"].clip(lower=1)
     out["charges_per_month_of_tenure"] = out["total_charges"].fillna(out["monthly_charges"] * tenure) / tenure
-    out["calls_per_year"] = out["support_calls_6m"] * 2
     out["tenure_bucket"] = pd.cut(
         out["tenure_months"], bins=[-1, 6, 12, 24, 48, 1000],
         labels=["0-6m", "6-12m", "1-2y", "2-4y", "4y+"],
