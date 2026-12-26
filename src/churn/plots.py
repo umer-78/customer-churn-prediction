@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import matplotlib
+import pandas as pd
 
 matplotlib.use("Agg")  # noqa: E402  (headless: must be set before pyplot)
 import matplotlib.pyplot as plt  # noqa: E402
@@ -14,51 +16,56 @@ from sklearn.metrics import (  # noqa: E402
     RocCurveDisplay,
 )
 
-STYLE = {"figure.dpi": 130, "axes.grid": True, "grid.alpha": 0.25, "axes.spines.top": False,
-         "axes.spines.right": False, "font.size": 9}
+STYLE: dict[Any, Any] = {"figure.dpi": 130, "axes.grid": True, "grid.alpha": 0.25, "axes.spines.top": False,
+                         "axes.spines.right": False, "font.size": 9}
 
 
-def save_report_charts(fitted: dict, X_test, y_test, importances, out_dir: str | Path) -> list[Path]:
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    written = []
+def _save(fig, path: Path) -> Path:
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+    return path
+
+
+def _curves(fitted: dict, X_test, y_test, path: Path) -> Path:
+    fig, (roc, precision) = plt.subplots(1, 2, figsize=(9, 3.6))
+    for name, pipe in fitted.items():
+        RocCurveDisplay.from_estimator(pipe, X_test, y_test, ax=roc, name=name)
+        PrecisionRecallDisplay.from_estimator(pipe, X_test, y_test, ax=precision, name=name)
+    roc.set_title("ROC curve")
+    precision.set_title("Precision-recall")
+    roc.plot([0, 1], [0, 1], "--", lw=0.8, color="grey")
+    for ax in (roc, precision):
+        ax.legend(fontsize=7)
+    return _save(fig, path)
+
+
+def _confusion(name: str, pipe, X_test, y_test, path: Path) -> Path:
+    fig, ax = plt.subplots(figsize=(5, 3.6))
+    ConfusionMatrixDisplay.from_estimator(pipe, X_test, y_test, ax=ax, colorbar=False,
+                                          display_labels=["stayed", "churned"])
+    ax.grid(False)
+    ax.set_title(f"Confusion matrix: {name}")
+    return _save(fig, path)
+
+
+def _importances(values: pd.Series, path: Path) -> Path:
+    fig, ax = plt.subplots(figsize=(6, 3.8))
+    values.sort_values().plot.barh(ax=ax, color="#2563eb")
+    ax.set_title("Most important features")
+    ax.set_xlabel("importance")
+    return _save(fig, path)
+
+
+def save_report_charts(
+    fitted: dict, best: str, X_test, y_test, importances: pd.Series, out_dir: str | Path
+) -> list[Path]:
+    """Curves for every model, and the confusion matrix and importances of the best one."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
     with plt.rc_context(STYLE):
-        fig, ax = plt.subplots(1, 2, figsize=(9, 3.6))
-        for name, pipe in fitted.items():
-            if not hasattr(pipe.named_steps["model"], "predict_proba"):
-                continue
-            RocCurveDisplay.from_estimator(pipe, X_test, y_test, ax=ax[0], name=name)
-            PrecisionRecallDisplay.from_estimator(pipe, X_test, y_test, ax=ax[1], name=name)
-        ax[0].set_title("ROC curve")
-        ax[1].set_title("Precision-recall")
-        ax[0].plot([0, 1], [0, 1], "--", lw=0.8, color="grey")
-        for a in ax:
-            a.legend(fontsize=7)
-        fig.tight_layout()
-        p = out_dir / "curves.png"
-        fig.savefig(p)
-        plt.close(fig)
-        written.append(p)
-
-        best = max(fitted.items(), key=lambda kv: getattr(kv[1].named_steps["model"], "n_features_in_", 0))
-        fig, ax = plt.subplots(figsize=(5, 3.6))
-        ConfusionMatrixDisplay.from_estimator(best[1], X_test, y_test, ax=ax, colorbar=False,
-                                              display_labels=["stayed", "churned"])
-        ax.set_title(f"Confusion matrix: {best[0]}")
-        fig.tight_layout()
-        p = out_dir / "confusion-matrix.png"
-        fig.savefig(p)
-        plt.close(fig)
-        written.append(p)
-
-        if len(importances):
-            fig, ax = plt.subplots(figsize=(6, 3.8))
-            importances.sort_values().plot.barh(ax=ax, color="#2563eb")
-            ax.set_title("Most important features")
-            ax.set_xlabel("importance")
-            fig.tight_layout()
-            p = out_dir / "feature-importance.png"
-            fig.savefig(p)
-            plt.close(fig)
-            written.append(p)
-    return written
+        return [
+            _curves(fitted, X_test, y_test, out / "curves.png"),
+            _confusion(best, fitted[best], X_test, y_test, out / "confusion-matrix.png"),
+            _importances(importances, out / "feature-importance.png"),
+        ]
